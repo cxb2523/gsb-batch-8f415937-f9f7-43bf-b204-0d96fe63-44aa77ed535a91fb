@@ -1,0 +1,189 @@
+name: Release
+
+# Pushing a tag such as v0.2.0 creates a draft GitHub release (notes from
+# release-notes-action), builds the installers for Windows (NSIS) and Linux
+# (AppImage, .deb, .rpm), zips the plugins built in this repo, and uploads
+# them to it, to be reviewed and published by hand. The installers are
+# not code-signed yet, so Windows SmartScreen will warn on first run.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  # A first draft of the release notes, from GitHub's generator: the pull
+  # requests and contributors since the previous release.
+  notes:
+    name: Release notes
+    runs-on: ubuntu-latest
+    outputs:
+      body: ${{ steps.notes.outputs.release-notes }}
+    steps:
+      - id: notes
+        uses: RedCrafter07/release-notes-action@v1.0.2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag-name: ${{ github.ref_name }}
+
+  # The draft release, made once before the builds so they only upload to
+  # it: two builds each creating it could race into two drafts. A re-run
+  # reuses the draft already there.
+  draft:
+    name: Draft release
+    needs: notes
+    runs-on: ubuntu-latest
+    outputs:
+      id: ${{ steps.draft.outputs.id }}
+    steps:
+      - id: draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          BODY: ${{ needs.notes.outputs.body }}
+          # A SemVer pre-release tag (v0.1.0-alpha.1) contains a hyphen.
+          PRERELEASE: ${{ contains(github.ref_name, '-') }}
+        run: |
+          # Drafts cannot be looked up by tag, only listed.
+          id=$(gh api "repos/$REPO/releases?per_page=100" \
+            --jq "map(select(.tag_name == \"$TAG\" and .draft)) | first | .id // empty")
+          if [ -z "$id" ]; then
+            id=$(gh api "repos/$REPO/releases" \
+              -f tag_name="$TAG" \
+              -f name="RedNotes Plus $TAG" \
+              -f body="$BODY" \
+              -F draft=true \
+              -F prerelease="$PRERELEASE" \
+              --jq .id)
+            echo "Created draft release $id"
+          else
+            echo "Reusing draft release $id"
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+  # The plugins built in this repo, as zips that unzip into the plugins
+  # folder (Settings -> Plugins -> "Open plugins folder"). They stay off
+  # until the user turns them on and confirms, like any other plugin.
+  plugins:
+    name: Plugins
+    needs: draft
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      - name: Test, build and upload the GoodNotes plugin
+        working-directory: plugins/goodnotes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RELEASE_ID: ${{ needs.draft.outputs.id }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          bun test
+          bun run build
+          mkdir -p stage/goodnotes
+          cp dist/main.js dist/manifest.json stage/goodnotes/
+          name="RedNotes-Plus_${TAG#v}_goodnotes-plugin.zip"
+          (cd stage && zip -r "../$name" goodnotes)
+          # A re-run replaces the zip a failed run left behind.
+          existing=$(gh api "repos/$REPO/releases/$RELEASE_ID/assets" \
+            --jq "map(select(.name == \"$name\")) | first | .id // empty")
+          if [ -n "$existing" ]; then
+            gh api -X DELETE "repos/$REPO/releases/assets/$existing"
+          fi
+          gh api -X POST "https://uploads.github.com/repos/$REPO/releases/$RELEASE_ID/assets?name=$name" \
+            -H "Content-Type: application/zip" --input "$name" > /dev/null
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: draft
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+          # The oldest supported Ubuntu, so the AppImage runs on older glibc.
+          - name: Linux
+            os: ubuntu-22.04
+    runs-on: ${{ matrix.os }}
+    env:
+      NO_STRIP: "1" # see mise.toml: strip breaks AppImage bundling
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev
+
+      - uses: jdx/mise-action@v5
+
+      # No Rust cache here, on purpose. A cache saved by a tag run belongs to
+      # that tag, so the next release could never restore it, and CI's
+      # caches (debug profile, its own key) do not fit a release build. Each
+      # release only stored another 1-1.5 GB per platform, which pushed CI's
+      # caches out of the repository's 10 GB.
+
+      - name: Install frontend dependencies
+        working-directory: app
+        run: bun install --frozen-lockfile
+
+      # `tauri build` runs `bun run build`, whose prebuild step generates the
+      # bindings with the release profile, sharing the compiled dependencies
+      # with the build that follows.
+      # The updater key signs the NSIS installer and the AppImage (a .sig
+      # next to each), and tauri-action adds a latest.json listing them;
+      # updater.yml moves it to the update feed once the release is published.
+      # tauri.release.conf.json turns the signed artifacts on only here, so
+      # local builds do not need the private key.
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: app
+          tauriScript: bun tauri
+          args: --config src-tauri/tauri.release.conf.json
+          includeUpdaterJson: true
+          # Upload into the draft; the tag still names the download URLs in
+          # latest.json (without it they would point at "latest").
+          releaseId: ${{ needs.draft.outputs.id }}
+          tagName: ${{ github.ref_name }}
+
+      # Standalone Windows portable zip: the compiled .exe plus a `portable`
+      # marker file so data/notebooks/cache/webview stay in a sibling `data/`
+      # folder (e.g. on a USB drive) instead of %APPDATA%.
+      - name: Package and upload Windows portable zip
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RELEASE_ID: ${{ needs.draft.outputs.id }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $ver = $env:TAG -replace '^v', ''
+          $stage = "target/portable/RedNotes-Plus-$ver-portable"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/release/rednotes-plus.exe" "$stage/RedNotes Plus.exe"
+          Set-Content -Path "$stage/portable" -Value "Delete this file to use the standard user data folder instead of ./data." -NoNewline
+          $zip = "target/portable/RedNotes-Plus_${ver}_x64-portable.zip"
+          Compress-Archive -Path "$stage/*" -DestinationPath $zip -Force
+          $name = Split-Path -Leaf $zip
+          $existing = gh api "repos/$env:REPO/releases/$env:RELEASE_ID/assets" --jq "map(select(.name == `"$name`")) | first | .id // empty"
+          if ($existing) {
+            gh api -X DELETE "repos/$env:REPO/releases/assets/$existing"
+          }
+          gh api -X POST "https://uploads.github.com/repos/$env:REPO/releases/$env:RELEASE_ID/assets?name=$name" `
+            -H "Content-Type: application/zip" `
+            --input $zip | Out-Null

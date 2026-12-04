@@ -1,0 +1,8 @@
+# Only the graph, its report and manifest are shared; the rest is local
+# state (caches, dated snapshots, labels, paths on this machine).
+*
+!.gitignore
+!graph.json
+!GRAPH_REPORT.md
+!manifest.json
+!graph.html

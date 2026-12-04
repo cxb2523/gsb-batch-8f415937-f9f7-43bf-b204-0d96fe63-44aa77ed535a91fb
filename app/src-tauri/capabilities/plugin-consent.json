@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "plugin-consent",
+  "description": "The window that asks before a plugin is enabled (plugins.rs). It loads no plugins and needs only to show itself and be dragged.",
+  "windows": ["plugin-consent"],
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
+}

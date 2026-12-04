@@ -1,0 +1,194 @@
+@import "tailwindcss";
+
+.font-display {
+  font-family: "Funnel Display Variable", sans-serif;
+}
+body {
+  font-family: "Funnel Sans Variable", sans-serif;
+}
+
+@layer base {
+  html,
+  body {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  * {
+    /* Prevent text selection */
+    user-select: none;
+    -webkit-user-select: none;
+
+    /* Prevent native drag-and-drop of images and links */
+    -webkit-user-drag: none;
+
+    /* Make the cursor a default arrow everywhere unless overridden by a utility or control */
+    cursor: default;
+  }
+
+  button,
+  button *,
+  *[role="button"],
+  *[role="button"] * {
+    @apply cursor-pointer focus:outline-none;
+  }
+
+  input,
+  textarea,
+  [contenteditable] {
+    user-select: auto;
+    -webkit-user-select: auto;
+    cursor: text;
+  }
+}
+
+/* Sleek, theme-matched scrollbars (WebView2 / Chromium and WebKitGTK).
+   Avoid global `scrollbar-width`: Chromium disables ::-webkit-scrollbar when set. */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--overlay) 55%, transparent);
+  border-radius: 9999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--overlay) 85%, transparent);
+  border-width: 2px;
+}
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--primary);
+  border-width: 2px;
+}
+
+#tab-bar,
+.hide-scrollbars {
+  scrollbar-width: none;
+}
+#tab-bar::-webkit-scrollbar {
+  display: none;
+}
+.hide-scrollbars::-webkit-scrollbar {
+  display: none;
+}
+
+/* A scrolling strip that fades out at the ends where more content is
+   hidden; --fade-start / --fade-end are set from its scroll position. */
+.scroll-fade-x {
+  mask-image: linear-gradient(to right, transparent, #000 var(--fade-start, 0px), #000 calc(100% - var(--fade-end, 0px)), transparent);
+}
+.scroll-fade-y {
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-start, 0px), #000 calc(100% - var(--fade-end, 0px)), transparent);
+}
+
+.hide-cursor,
+.hide-cursor :not([data-ui="true"]):not([data-ui="true"] *) {
+  cursor: none !important;
+}
+
+/*
+ * Component styles live here rather than in <style> blocks. A <style> block
+ * becomes a virtual CSS module (Component.svelte?svelte&type=style&lang.css)
+ * that vite-plugin-svelte serves from its compile cache. After a dev-server
+ * restart the webview can request that module before the component was
+ * compiled, the cache misses, Vite falls back to the raw .svelte file, and
+ * Tailwind tries to parse the whole component as CSS ("Invalid declaration").
+ */
+@layer components {
+  /*
+   * Window dragging by the tab bar (when the title bar is merged into it).
+   * On Windows, WebView2 has non-client region support switched on (wry does
+   * this), so `app-region: drag` makes these areas a real title bar: Windows
+   * itself moves the window, for mouse, pen and touch alike, with Snap and
+   * double-click to maximize. Script-driven dragging cannot do that: the OS
+   * move loop follows the mouse button, which a pen or finger does not hold.
+   * Like Tauri's `data-tauri-drag-region`, only the region itself drags; its
+   * children (tabs, buttons) stay clickable unless they are regions too.
+   * WebKitGTK ignores this; there Tauri's drag script and penWindowDrag.ts
+   * do the work.
+   */
+  [data-tauri-drag-region]:not([data-tauri-drag-region="false"]) {
+    -webkit-app-region: drag;
+    app-region: drag;
+  }
+  [data-tauri-drag-region] > :not([data-tauri-drag-region]) {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+
+  /* ColorPicker */
+  .sv-area {
+    touch-action: none;
+    cursor: crosshair;
+  }
+
+  /* The handles of the colour picker: the colour in a white ring with a
+     thin dark outline, visible on any colour. */
+  .sv-thumb,
+  .color-thumb {
+    border: 3px solid #fff;
+    box-shadow:
+      0 0 0 1px rgba(0, 0, 0, 0.45),
+      0 1px 4px rgba(0, 0, 0, 0.35);
+  }
+
+  .sv-thumb {
+    position: absolute;
+    width: 22px;
+    height: 22px;
+    border-radius: 9999px;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+}
+
+@theme {
+  /* DropOverlay: marching ants, offset by one full dash+gap period (12 + 12) for a seamless loop */
+  --animate-ants: ants 0.6s linear infinite;
+  @keyframes ants {
+    to {
+      stroke-dashoffset: -24;
+    }
+  }
+
+  --color-primary: var(--primary);
+  --color-accent: var(--accent);
+
+  /* base color variants (darker shades for backgrounds) */
+  --color-base-1: var(--base-1);
+  --color-base-2: var(--base-2);
+  --color-base-3: var(--base-3);
+
+  /* text color variants (darker shades for text) */
+  --color-content-1: var(--content-1);
+  --color-content-2: var(--content-2);
+  --color-content-3: var(--content-3);
+
+  --color-overlay: var(--overlay);
+
+  /* Semantic/status colors */
+  --color-info: var(--info);
+  --color-info-content: var(--info-content);
+  --color-success: var(--success);
+  --color-success-content: var(--success-content);
+  --color-warning: var(--warning);
+  --color-warning-content: var(--warning-content);
+  --color-destructive: var(--destructive);
+  --color-destructive-content: var(--destructive-content);
+
+  --color-cursor: var(--cursor);
+  --color-selection: var(--selection);
+}

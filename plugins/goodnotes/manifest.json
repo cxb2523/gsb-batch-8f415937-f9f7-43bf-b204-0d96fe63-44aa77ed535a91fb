@@ -1,0 +1,9 @@
+{
+  "id": "goodnotes",
+  "name": "GoodNotes import",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "description": "Opens .goodnotes notebooks: ink, highlighters, shapes, text, images and paper.",
+  "author": "RedNotes Plus",
+  "main": "main.js"
+}

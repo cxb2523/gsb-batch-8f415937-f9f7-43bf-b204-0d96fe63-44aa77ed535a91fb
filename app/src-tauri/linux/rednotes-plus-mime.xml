@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-rednotes-plus">
+    <comment>RedNotes Plus notebook</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.rnpf"/>
+    <generic-icon name="x-office-document"/>
+  </mime-type>
+</mime-info>

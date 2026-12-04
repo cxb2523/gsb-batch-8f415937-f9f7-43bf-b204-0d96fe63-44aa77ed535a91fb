@@ -1,0 +1,84 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "RedNotes Plus",
+  "version": "0.1.0-alpha.8",
+  "identifier": "sh.redi.notes-plus",
+  "build": {
+    "beforeDevCommand": "bun run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "bun run build",
+    "frontendDist": "../build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "RedNotes Plus",
+        "visible": false,
+        "decorations": false,
+        "width": 1200,
+        "height": 600,
+        "minWidth": 480,
+        "minHeight": 400,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": {
+        "default-src": "'self' customprotocol: asset:",
+        "script-src": "'self' customprotocol: asset: rnplugin: http://rnplugin.localhost",
+        "connect-src": "ipc: http://ipc.localhost rnasset: http://rnasset.localhost rnplugin: http://rnplugin.localhost",
+        "font-src": "'self' asset: http://asset.localhost blob: data:",
+        "img-src": "'self' asset: http://asset.localhost rnasset: http://rnasset.localhost blob: data:",
+        "style-src": "'unsafe-inline' 'self' rnplugin: http://rnplugin.localhost"
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "publisher": "RedCrafter07",
+    "category": "Education",
+    "shortDescription": "Stylus-first offline note-taking app",
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "description": "RedNotes Plus File",
+        "ext": ["rnpf"],
+        "mimeType": "application/x-rednotes-plus",
+        "name": "RedNotes Plus File",
+        "role": "Editor"
+      }
+    ],
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/share/mime/packages/rednotes-plus.xml": "linux/rednotes-plus-mime.xml"
+        }
+      },
+      "rpm": {
+        "files": {
+          "/usr/share/mime/packages/rednotes-plus.xml": "linux/rednotes-plus-mime.xml"
+        }
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNBQjYwNkNDQzA2RUY2QjkKUldTNTltN0F6QWEyT2lESE5JQ0xDM0JUbW5MUzJld2EwSTAxVmkrRTQ5U2tYMURoS0I3V3lvV2YK",
+      "endpoints": [
+        "https://github.com/RedCrafter07/notes-plus/releases/download/updater/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

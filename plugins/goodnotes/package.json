@@ -1,0 +1,9 @@
+{
+  "name": "rednotes-plugin-goodnotes",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build src/main.ts --outfile dist/main.js --format esm --target browser && cp manifest.json dist/",
+    "test": "bun test"
+  }
+}

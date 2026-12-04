@@ -1,0 +1,62 @@
+name: Update feed
+
+# Installed copies look for updates in the release tagged `updater` (see
+# `plugins.updater.endpoints` in tauri.conf.json). Publishing a release
+# copies its latest.json there, so a draft never reaches users and
+# pre-releases (which GitHub's "latest release" link skips) do: latest.json
+# is the alpha channel, stable.json gets only full releases.
+#
+# `updater` is a pre-release that only holds that file; it is created on the
+# first run.
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Publish latest.json
+    # Only app releases; the feed release itself is never re-published.
+    if: startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: Download latest.json from the release
+        run: gh release download "$TAG" --pattern latest.json
+
+      # tauri-action builds latest.json during the draft build, before the
+      # release notes are edited on GitHub. Copy the published release body
+      # into `notes` so the app's "What's new" view shows the real changelog.
+      - name: Copy published release notes into latest.json
+        env:
+          RELEASE_BODY: ${{ github.event.release.body }}
+        run: |
+          jq --arg notes "$RELEASE_BODY" '.notes = $notes' latest.json > latest.tmp.json
+          mv latest.tmp.json latest.json
+
+      - name: Create the feed release if missing
+        run: |
+          gh release view updater >/dev/null 2>&1 || gh release create updater \
+            --prerelease \
+            --target "${{ github.event.release.target_commitish }}" \
+            --title "Update feed" \
+            --notes "Holds latest.json for the app's updater. Not a release to download."
+
+      # latest.json is the alpha channel: every published release. Builds up
+      # to the first stable one read it, so its meaning must not change.
+      - name: Replace the alpha feed
+        run: gh release upload updater latest.json --clobber
+
+      # stable.json only gets releases that are not pre-releases. Stable
+      # builds will read it, unless "Alpha updates" is on (ROADMAP.md).
+      - name: Replace the stable feed
+        if: ${{ !github.event.release.prerelease }}
+        run: |
+          cp latest.json stable.json
+          gh release upload updater stable.json --clobber

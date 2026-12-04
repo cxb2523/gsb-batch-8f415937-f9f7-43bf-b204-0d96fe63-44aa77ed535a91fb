@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "rednotes-plus",
+  "bundle": {
+    "linux": {
+      "deb": {
+        "desktopTemplate": "linux/rednotes-plus.desktop",
+        "conflicts": ["red-notes-plus"],
+        "replaces": ["red-notes-plus"]
+      },
+      "rpm": {
+        "desktopTemplate": "linux/rednotes-plus.desktop",
+        "obsoletes": ["red-notes-plus"]
+      }
+    }
+  }
+}
