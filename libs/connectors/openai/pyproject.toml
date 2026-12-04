@@ -1,0 +1,63 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "genblaze-openai"
+version = "0.3.6"
+description = "OpenAI provider adapters for genblaze (DALL-E, TTS, Sora-compatible servers)"
+authors = [{name = "Jeronimo De Leon", email = "jdeleon@backblaze.com"}]
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Typing :: Typed",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia",
+    "Topic :: Software Development :: Libraries",
+]
+keywords = ["genblaze", "ai", "media", "manifest", "provenance", "c2pa-ready", "genai", "pipeline", "openai", "sora", "dall-e", "tts", "whisper"]
+
+dependencies = [
+    # >=0.3.8: this connector imports call_with_rate_limit_retry, added to
+    # genblaze-core in 0.3.8 -- a >=0.3.7 floor would let pip resolve this
+    # package against the still-published 0.3.7 core and fail with
+    # ImportError at `import genblaze_openai`. >=0.3.9: chat(retry_on_rate_limit=True)
+    # retries 5xx only with 0.3.9's call_with_rate_limit_retry (#264).
+    "genblaze-core>=0.3.9,<0.4",
+    # <4: bounded-major convention (#61). The documented floor (1.0) predates
+    # the SDK's current major line; openai resolves to 3.x today (verified
+    # against 3.17.0), so the cap sits one major past what's verified.
+    "openai>=1.0,<4",
+]
+
+[project.urls]
+Homepage = "https://github.com/backblaze-labs/genblaze"
+Documentation = "https://github.com/backblaze-labs/genblaze"
+Repository = "https://github.com/backblaze-labs/genblaze"
+Changelog = "https://github.com/backblaze-labs/genblaze/blob/main/CHANGELOG.md"
+Issues = "https://github.com/backblaze-labs/genblaze/issues"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+]
+
+[project.entry-points."genblaze.providers"]
+openai-sora = "genblaze_openai:SoraProvider"
+openai-dalle = "genblaze_openai:DalleProvider"
+openai-tts = "genblaze_openai:OpenAITTSProvider"
+
+[tool.hatch.build.targets.wheel]
+packages = ["genblaze_openai"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.deptry]
+# Treat the `dev` extra as dev-only tooling so deptry does not flag pytest
+# (and other test-only deps) as unused declared deps (DEP002).
+optional_dependencies_dev_groups = ["dev"]
