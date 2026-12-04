@@ -9,7 +9,7 @@ import { endlessMinHeight, isEndless, pageRect } from "../pageFormats";
 import { dotCopies, lineCopies, paperGuides, paperLabels, paperTile } from "../paper";
 import { isHighlight, type Assets, type InkColor } from "../render/draw";
 import { loadImage } from "../render/images";
-import { strokeToPath } from "../svg";
+import { drawnPoints, strokeToPath } from "../svg";
 import { layoutText, textFont, TEXT_LINE_HEIGHT } from "../text";
 import type { PdfExtGState, PdfForm, PdfImageXObject, VectorPdfPage } from "./pdfWriter";
 
@@ -376,7 +376,8 @@ export async function buildVectorPdfPage(
           ops.push("q");
           if (f.opacity < 1) ops.push(`/${getGs(f.opacity, "Normal")} gs`);
           ops.push(rgbFill(ink(f.color)));
-          const pts = b.points
+          // The same drawn points as the outline, or fill and edge drift apart.
+          const pts = drawnPoints(b)
             .map((p, i) => `${n(p.x)} ${n(p.y)} ${i === 0 ? "m" : "l"}`)
             .join("\n");
           ops.push(`${pts}\nh f`);

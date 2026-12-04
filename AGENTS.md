@@ -267,7 +267,11 @@ Ink: stored points are the input as recorded. At render time `denoise`
 (`lib/editor/denoise.ts`) removes the device-pixel staircase WebView2 puts
 into pen positions, then perfect-freehand outlines the stroke
 (`lib/editor/svg.ts`; `centerLine` for the eraser goes through the same
-steps, so cuts match the ink).
+steps, so cuts match the ink). A committed stroke's denoised line is cached
+by stroke id (`drawnPoints`) and shared by the outline and a shape's fill in
+every renderer (canvas, SVG export, vector PDF), so a stroke looks the same
+everywhere and fill and edge cannot drift apart; `prunePaths` drops it
+together with the Path2D caches.
 
 `render/draw.ts` holds pure draw functions shared by the live canvas, page
 thumbnails and export (`render/page.ts`), so what you see is what you export.

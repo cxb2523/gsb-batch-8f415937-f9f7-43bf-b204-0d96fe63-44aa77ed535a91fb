@@ -6,7 +6,7 @@ import { hasPatternLayer, hasPdfLayer, isPatternLayer, isPdfLayer } from "../lay
 import { PAGE_DATE } from "../pageDate";
 import { endlessMinHeight, isEndless, pageRect } from "../pageFormats";
 import { dotCopies, lineCopies, paperGuides, paperLabels, paperTile } from "../paper";
-import { strokeToPath } from "../svg";
+import { drawnPoints, strokeToPath } from "../svg";
 import { layoutText, TEXT_FONT_FAMILY, TEXT_LINE_HEIGHT } from "../text";
 import { isHighlight, type Assets, type InkColor } from "./draw";
 import { adaptInk, isDarkPaper } from "../inkColor";
@@ -45,7 +45,7 @@ function blockSvg(b: Block, assets: Assets, ink: InkColor, darkPaper = false): s
       const blend = b.opacity < 1 ? ` style="mix-blend-mode:${darkPaper ? "screen" : "multiply"}"` : "";
       const f = strokeFill(b);
       const area = f
-        ? `<path d="${fillPathData(b.points)}" fill="${esc(ink(f.color))}"${f.opacity < 1 ? ` fill-opacity="${n(f.opacity)}"` : ""}/>`
+        ? `<path d="${fillPathData(drawnPoints(b))}" fill="${esc(ink(f.color))}"${f.opacity < 1 ? ` fill-opacity="${n(f.opacity)}"` : ""}/>`
         : "";
       return `${area}<path d="${strokeToPath(b)}" fill="${esc(ink(b.color))}"${opacity}${blend}/>`;
     }

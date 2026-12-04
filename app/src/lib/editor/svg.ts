@@ -47,6 +47,10 @@ function strokeOptions(size: number, drawing: boolean, thinning = 0): StrokeOpti
   };
 }
 
+function pathFromLine(points: Point[], t: number, drawing: boolean, thinning: number): string {
+  return getSvgPathFromStroke(getStroke(points, strokeOptions(t, drawing, thinning)));
+}
+
 /**
  * Outline of raw input (a stroke as drawn, or the one being drawn), after
  * removing the pixel staircase from it (`denoise`).
@@ -57,8 +61,36 @@ export function inputToPath(
   drawing: boolean,
   thinning = 0,
 ): string {
-  const points = denoise(inputPoints);
-  return getSvgPathFromStroke(getStroke(points, strokeOptions(t, drawing, thinning)));
+  return pathFromLine(denoise(inputPoints), t, drawing, thinning);
+}
+
+/*
+ * The denoised line of a stored stroke, cached by stroke id: outlining is
+ * the expensive part of drawing, and the canvas, thumbnails and every export
+ * must all see the same line. Strokes are never mutated under the same id
+ * (an edit mints a new one), so a cached line never goes stale; `pruneDrawn`
+ * forgets the strokes that no longer exist.
+ */
+const drawn = new Map<string, Point[]>();
+
+/**
+ * The points a stroke is drawn from: the stored centre line for a `smoothed`
+ * stroke, the denoised input otherwise. Fill and outline both use these, so
+ * they cannot drift apart.
+ */
+export function drawnPoints(s: Stroke): Point[] {
+  if (s.smoothed) return s.points;
+  let p = drawn.get(s.id);
+  if (!p) {
+    p = denoise(s.points);
+    drawn.set(s.id, p);
+  }
+  return p;
+}
+
+/** Forgets cached lines whose stroke id is not in `live`. */
+export function pruneDrawn(live: Set<string>) {
+  for (const id of drawn.keys()) if (!live.has(id)) drawn.delete(id);
 }
 
 /**
@@ -111,6 +143,6 @@ export function smoothedToPath(points: Point[], t: number, thinning = 0): string
 /** SVG path of a committed stroke. */
 export function strokeToPath(s: Stroke): string {
   const thinning = s.thinning ?? 0;
-  if (!s.smoothed) return inputToPath(s.points, s.thickness, false, thinning);
+  if (!s.smoothed) return pathFromLine(drawnPoints(s), s.thickness, false, thinning);
   return smoothedToPath(s.points, s.thickness, thinning);
 }

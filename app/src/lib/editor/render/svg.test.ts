@@ -1,7 +1,39 @@
 import { describe, expect, test } from "vitest";
-import type { Page } from "#lib/tauri/bindings.ts";
+import type { Page, Point } from "#lib/tauri/bindings.ts";
 import { boundsFromRect } from "#lib/util/canvasBounds.ts";
+import type { StrokeBlock } from "../blocks";
+import { fillPathData } from "../fills";
+import { drawnPoints, strokeToPath } from "../svg";
 import { areaToSvg } from "./svg";
+
+// A stroke as the pen reports it on a 150% screen: rounded to whole device
+// pixels (2/3 CSS px), which makes a one-pixel staircase.
+const Q = 2 / 3;
+const staircase: Point[] = Array.from({ length: 80 }, (_, i) => {
+  const t = i / 79;
+  return {
+    x: Math.round((t * 60) / Q) * Q,
+    y: Math.round((Math.sin(t * Math.PI) * 15) / Q) * Q + 100,
+    pressure: 0.5,
+  };
+});
+
+const inkStroke: StrokeBlock = {
+  type: "Stroke",
+  id: "ink",
+  color: "#1a1a1a",
+  thickness: 4,
+  opacity: 1,
+  points: staircase,
+};
+
+const filledLoop: StrokeBlock = {
+  ...inkStroke,
+  id: "loop",
+  opacity: 0.4,
+  fill: "#89b4fa",
+  fill_opacity: 0.35,
+};
 
 const page: Page = {
   id: "p1",
@@ -99,5 +131,21 @@ describe("areaToSvg", () => {
     const endlessSvg = areaToSvg(endless, () => undefined, boundsFromRect(0, 0, 1587, 3000));
     expect(endlessSvg).toContain('clip-path="url(#sheet)"');
     expect(endlessSvg).toContain('y2="3000"');
+  });
+
+  test("draws a stroke with the same path the canvas uses", () => {
+    const inked: Page = { ...page, layers: [{ ...page.layers[0], blocks: [inkStroke] }] };
+    const svg = areaToSvg(inked, () => undefined, boundsFromRect(0, 0, 100, 200));
+    // `strokeToPath` is what the canvas's Path2D cache is filled from.
+    expect(svg).toContain(`d="${strokeToPath(inkStroke)}"`);
+    // The stored input stays untouched: the staircase is smoothed at render time.
+    expect(inkStroke.points.some((p, i) => p.x !== staircase[i].x || p.y !== staircase[i].y)).toBe(false);
+  });
+
+  test("fills a stroke along the same smoothed points as its outline", () => {
+    const filled: Page = { ...page, layers: [{ ...page.layers[0], blocks: [filledLoop] }] };
+    const svg = areaToSvg(filled, () => undefined, boundsFromRect(0, 0, 100, 200));
+    expect(svg).toContain(`d="${fillPathData(drawnPoints(filledLoop))}"`);
+    expect(svg).not.toContain(`d="${fillPathData(filledLoop.points)}"`);
   });
 });
