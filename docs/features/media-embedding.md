@@ -93,7 +93,9 @@ splice a metadata record into the existing container, so the compressed image
 data and every other chunk/segment (EXIF, ICC, third-party XMP) stay
 byte-identical:
 
-- **PNG** — one `iTXt` chunk (`genblaze:manifest`) after `IHDR`.
+- **PNG** — one `iTXt` chunk (keyword `genblaze:manifest`, uncompressed)
+  immediately after `IHDR`; its text carries the same XML-escaped
+  `<mf:manifest>…</mf:manifest>` envelope as the JPEG XMP path.
 - **JPEG** — one XMP `APP1` segment after the leading JFIF `APP0` / EXIF `APP1`
   segments. Removing that segment yields the original file exactly.
 - **WebP** — one `XMP ` chunk appended to the RIFF container, with the `VP8X`
@@ -102,13 +104,30 @@ byte-identical:
   unchanged.
 
 Re-embedding replaces the previous genblaze record rather than adding a second
-one. Only packets genblaze wrote are replaced: a packet another tool merged the
-manifest into (exiftool, Lightroom) is kept, and third-party XMP is never
-dropped. A JPEG/WebP that already carries third-party XMP therefore ends up with
-two XMP packets; genblaze reads its own, but tools that honor only the first
-packet may not see the manifest. Extraction reads only XMP containers (JPEG
-`APP1` XMP segments, WebP `XMP ` chunks), so a `<mf:manifest>` string elsewhere
-in the file (EXIF, ICC, image data) is ignored.
+one. Ownership is decided by an exact byte-envelope fingerprint, not by the
+container keyword alone:
+
+- **JPEG/WebP** — only XMP packets whose bytes are exactly the packet
+  `_build_xmp` wrote are replaced. A packet another tool merged the manifest
+  into (exiftool, Lightroom) also carries third-party properties, so it is
+  kept, and third-party XMP is never dropped.
+- **PNG** — only `iTXt` chunks whose body is exactly the chunk
+  `_build_manifest_itxt` wrote (fixed `genblaze:manifest` iTXt header plus the
+  `<mf:manifest>` prefix / closing suffix) are replaced. A third-party `iTXt`
+  that reuses the `genblaze:manifest` keyword with its own text, or one a tool
+  merged our manifest into, is preserved verbatim.
+
+A file that already carries third-party metadata therefore ends up with the
+preserved third-party record plus one fresh genblaze record (two XMP packets for
+JPEG/WebP, two `iTXt` chunks for PNG). Extraction is format-uniform: it reads
+only standard metadata containers (JPEG `APP1` XMP segments, WebP `XMP `
+chunks, PNG `iTXt` chunks), so a `<mf:manifest>` string elsewhere in the file
+(EXIF, ICC, `tEXt`/private PNG chunks, IDAT/image data) is ignored. When several
+candidates exist, the record this tool wrote wins; otherwise the first
+container holding a `<mf:manifest>` is used. Missing, unterminated, non-UTF-8
+or over-size manifests raise `EmbeddingError` with the same message families
+(`No genblaze manifest`, `unterminated <mf:manifest>`, `not UTF-8`,
+`exceeds size limit`) across JPEG and PNG.
 
 `WebpHandler.embed(lossless=..., quality=...)` is deprecated since
 genblaze-core 0.3.9 and ignored (it configured the former re-encode); it emits a
@@ -127,7 +146,7 @@ write fails after the copy succeeds, the copied media is left without a
 sidecar. Callers always get an exception in that case, never a false success.
 
 ## Verification
-- Test files: `libs/core/tests/unit/test_png.py`, `test_jpeg.py`, `test_webp.py`, `test_mp4.py`, `test_mp3.py`, `test_wav.py`, `test_aac_handler.py`, `test_flac_handler.py`, `test_sidecar.py`, `test_embedder.py`, `libs/core/tests/golden/test_png_roundtrip.py`
+- Test files: `libs/core/tests/unit/test_png.py`, `test_jpeg.py`, `test_webp.py`, `test_manifest_parity.py` (cross-format A1–A4 parity), `test_mp4.py`, `test_mp3.py`, `test_wav.py`, `test_aac_handler.py`, `test_flac_handler.py`, `test_sidecar.py`, `test_embedder.py`, `libs/core/tests/golden/test_png_roundtrip.py`
 - Required cases: embed+extract round-trip per format, sidecar fallback, handler registry, invalid file handling
 - Quick verify: `cd libs/core && pytest tests/unit/test_png.py tests/unit/test_jpeg.py tests/unit/test_webp.py tests/unit/test_mp4.py tests/unit/test_mp3.py tests/unit/test_wav.py tests/unit/test_aac_handler.py tests/unit/test_flac_handler.py tests/unit/test_sidecar.py tests/unit/test_embedder.py -v`
 - Full verify: `make test`

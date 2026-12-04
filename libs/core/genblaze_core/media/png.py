@@ -5,15 +5,24 @@ re-encoding through Pillow. This preserves every ancillary chunk verbatim
 (``pHYs``, ``gAMA``, ``cHRM``, ``sRGB``, ``bKGD``, ``tIME``, ``iCCP``, plus
 any private chunks) and avoids decoding pixel data, which is also faster
 for large images.
+
+The manifest rides in the iTXt text inside the same ``<mf:manifest>``
+envelope the JPEG XMP path uses, so the two formats share one extraction
+contract: only standard metadata containers are scanned (iTXt chunks here,
+XMP APP1 segments for JPEG), a record this tool wrote is recognized by its
+exact envelope and wins on re-embed/extract, and a chunk a third-party tool
+wrote (even with the same ``genblaze:manifest`` keyword, or one it merged
+our manifest into) is kept byte-for-byte.
 """
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import struct
 import zlib
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from genblaze_core._utils import MAX_MANIFEST_BYTES
@@ -25,9 +34,20 @@ ITXT_KEY = "genblaze:manifest"
 
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
+_MANIFEST_TAG = b"<mf:manifest>"
+_MANIFEST_END_TAG = b"</mf:manifest>"
+
+# Fixed iTXt body header _build_itxt() emits for our records: the keyword
+# plus its NUL terminator, compression flag 0, compression method 0, an empty
+# language tag (single NUL) and an empty translated keyword (single NUL).
+# The manifest tag follows immediately, making the whole prefix an exact
+# fingerprint of a chunk this tool wrote.
+_ITXT_FIXED_HEADER = ITXT_KEY.encode("latin-1") + b"\x00" * 5
+_OWN_ITXT_PREFIX = _ITXT_FIXED_HEADER + _MANIFEST_TAG
+
 
 def _build_itxt(keyword: str, text: str) -> bytes:
-    """Build a PNG iTXt chunk (uncompressed) carrying our manifest text.
+    """Build a PNG iTXt chunk (uncompressed) carrying ``text``.
 
     iTXt body layout (PNG spec §11.3.4.5):
         keyword \\x00 compression_flag(1) compression_method(1)
@@ -47,6 +67,18 @@ def _build_itxt(keyword: str, text: str) -> bytes:
     length = struct.pack(">I", len(body))
     crc = struct.pack(">I", zlib.crc32(chunk_type + body) & 0xFFFFFFFF)
     return length + chunk_type + body + crc
+
+
+def _build_manifest_itxt(manifest_json: str) -> bytes:
+    """Build the exact iTXt chunk this handler writes for a manifest.
+
+    The manifest JSON is XML-escaped inside the ``<mf:manifest>`` element so
+    prompt content can't forge the closing tag; this is the byte envelope
+    ``_is_own_itxt`` recognizes on re-embed.
+    """
+    escaped = html.escape(manifest_json, quote=False)
+    text = _MANIFEST_TAG.decode("ascii") + escaped + _MANIFEST_END_TAG.decode("ascii")
+    return _build_itxt(ITXT_KEY, text)
 
 
 def _walk_chunks(data: bytes) -> Iterator[tuple[int, bytes, int]]:
@@ -80,7 +112,11 @@ def _itxt_keyword(payload: bytes) -> str | None:
 
 
 def _itxt_text(payload: bytes) -> str:
-    """Decode the text field from an uncompressed iTXt payload."""
+    """Decode the text field from an uncompressed iTXt payload.
+
+    Low-level structural helper; manifest extraction goes through
+    ``_manifest_from_itxt`` so ownership and candidate priority apply.
+    """
     null_pos = payload.find(b"\x00")
     if null_pos == -1:
         raise EmbeddingError("Malformed iTXt: missing keyword terminator")
@@ -101,22 +137,120 @@ def _itxt_text(payload: bytes) -> str:
     return payload[cursor:].decode("utf-8")
 
 
-def _embed_chunks(data: bytes, manifest_json: str) -> bytes:
-    """Return new PNG bytes with the genblaze iTXt chunk inserted after IHDR.
+def _itxt_payloads(data: bytes) -> Iterator[tuple[int, int]]:
+    """Yield ``(payload_start, payload_end)`` of every iTXt chunk's body.
 
-    Existing genblaze iTXt chunks are dropped, so re-embed produces exactly one.
-    Every other chunk — including ancillary chunks (pHYs, gAMA, cHRM, sRGB,
-    iCCP, tIME, bKGD, custom) — is copied verbatim.
+    Offsets (not slices) keep memory flat on large images. The body spans the
+    keyword/header fields and the text; the 4-byte chunk CRC is excluded.
     """
-    new_itxt = _build_itxt(ITXT_KEY, manifest_json)
+    for pos, chunk_type, total in _walk_chunks(data):
+        if chunk_type == b"iTXt":
+            yield pos + 8, pos + total - 4
+
+
+def _is_own_itxt(data: bytes, start: int, end: int) -> bool:
+    """True if ``data[start:end]`` is exactly an iTXt body ``_build_manifest_itxt`` wrote.
+
+    Only these chunks are replaced on re-embed. A chunk a third-party tool
+    wrote with the same keyword — or one it merged our manifest into, carrying
+    its own text/properties — lacks the exact fixed-header-plus-tag prefix or
+    the closing tag suffix, so it is kept rather than silently dropped.
+    """
+    return (
+        end - start >= len(_OWN_ITXT_PREFIX) + len(_MANIFEST_END_TAG)
+        and data.startswith(_OWN_ITXT_PREFIX, start)
+        and data.endswith(_MANIFEST_END_TAG, start, end)
+    )
+
+
+def _decode_manifest(data: bytes, start: int, end: int, source: Path) -> str:
+    """Decode the XML-unescaped manifest JSON inside an iTXt body range.
+
+    The ``<mf:manifest>`` element is the same marker the JPEG XMP path uses;
+    manifest content is XML-escaped, so it can't contain the raw end tag.
+    """
+    tag = data.find(_MANIFEST_TAG, start, end)
+    if tag == -1:
+        raise EmbeddingError(f"Malformed iTXt in {source}: missing <mf:manifest>")
+    content_start = tag + len(_MANIFEST_TAG)
+    content_end = data.find(_MANIFEST_END_TAG, content_start, end)
+    if content_end == -1:
+        raise EmbeddingError(f"Malformed iTXt in {source}: unterminated <mf:manifest>")
+    if content_end - content_start > MAX_MANIFEST_BYTES:
+        raise EmbeddingError(
+            f"Embedded manifest exceeds size limit "
+            f"({content_end - content_start} > {MAX_MANIFEST_BYTES} bytes)"
+        )
+    try:
+        raw = data[content_start:content_end].decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise EmbeddingError(f"Malformed iTXt in {source}: manifest is not UTF-8") from exc
+    return html.unescape(raw)
+
+
+def _manifest_from_itxt(data: bytes, payloads: Iterable[tuple[int, int]], source: Path) -> str:
+    """Return the XML-unescaped manifest JSON from the iTXt bodies given.
+
+    ``payloads`` are ``(start, end)`` offsets of real iTXt chunks — never
+    arbitrary file bytes, so a ``<mf:manifest>`` string planted in tEXt/zTXt,
+    IDAT or a private chunk can't shadow the embedded one. A chunk genblaze
+    wrote wins over a third-party candidate; otherwise the first body
+    containing the manifest tag is used.
+    """
+    saw_itxt = False
+    fallback: tuple[int, int] | None = None
+    for start, end in payloads:
+        payload_size = end - start
+        # Cap before slicing — a hostile PNG could declare a giant iTXt that
+        # would otherwise allocate hundreds of MB only to be rejected later.
+        if payload_size > MAX_MANIFEST_BYTES:
+            raise EmbeddingError(
+                f"Embedded manifest exceeds size limit "
+                f"({payload_size} > {MAX_MANIFEST_BYTES} bytes)"
+            )
+        saw_itxt = True
+        if _is_own_itxt(data, start, end):
+            return _decode_manifest(data, start, end, source)
+        if fallback is None and data.find(_MANIFEST_TAG, start, end) != -1:
+            fallback = (start, end)
+    if fallback is not None:
+        return _decode_manifest(data, *fallback, source)
+    if saw_itxt:
+        raise EmbeddingError(f"No genblaze manifest in any iTXt chunk in {source}")
+    raise EmbeddingError(f"No genblaze manifest found in {source}")
+
+
+def _extract_text(data: bytes, source: str | os.PathLike[str] | Path = "png") -> str:
+    """Return the XML-unescaped manifest JSON from the genblaze iTXt record.
+
+    Module-level extraction entry point (kept for the handler and callers
+    that used it directly); the ownership-aware candidate selection lives in
+    ``_manifest_from_itxt``.
+    """
+    return _manifest_from_itxt(data, _itxt_payloads(data), Path(source))
+
+
+def _embed_chunks(data: bytes, manifest_json: str) -> bytes:
+    """Return new PNG bytes with one genblaze iTXt chunk inserted after IHDR.
+
+    Only iTXt chunks this tool wrote (exact own envelope) are dropped, so
+    re-embed replaces the previous genblaze record and produces exactly one.
+    Third-party iTXt — including chunks using the same
+    ``genblaze:manifest`` keyword or merging our manifest with their own
+    content — is copied verbatim. Every other chunk (pHYs, gAMA, cHRM,
+    sRGB, iCCP, tIME, bKGD, custom) is copied verbatim too. The new chunk is
+    always emitted immediately after IHDR, as the PNG text-chunk ordering
+    guidance prefers.
+    """
+    new_itxt = _build_manifest_itxt(manifest_json)
     out = bytearray(_PNG_SIGNATURE)
     saw_ihdr = False
 
     for pos, chunk_type, total in _walk_chunks(data):
-        if chunk_type == b"iTXt":
-            payload = data[pos + 8 : pos + 8 + (total - 12)]
-            if _itxt_keyword(payload) == ITXT_KEY:
-                continue  # drop existing genblaze chunk; re-add a single fresh one below
+        payload_start = pos + 8
+        payload_end = pos + total - 4
+        if chunk_type == b"iTXt" and _is_own_itxt(data, payload_start, payload_end):
+            continue  # replace a chunk this tool wrote; re-add a single fresh one below
         out += data[pos : pos + total]
         if chunk_type == b"IHDR":
             saw_ihdr = True
@@ -125,25 +259,6 @@ def _embed_chunks(data: bytes, manifest_json: str) -> bytes:
     if not saw_ihdr:
         raise EmbeddingError("Not a valid PNG (no IHDR chunk)")
     return bytes(out)
-
-
-def _extract_text(data: bytes) -> str:
-    """Find the genblaze iTXt chunk and return its text payload."""
-    for pos, chunk_type, total in _walk_chunks(data):
-        if chunk_type != b"iTXt":
-            continue
-        payload_size = total - 12
-        # Cap before slicing — a hostile PNG could declare a giant iTXt that
-        # would otherwise allocate hundreds of MB only to be rejected later.
-        if payload_size > MAX_MANIFEST_BYTES:
-            raise EmbeddingError(
-                f"Embedded manifest exceeds size limit "
-                f"({payload_size} > {MAX_MANIFEST_BYTES} bytes)"
-            )
-        payload = data[pos + 8 : pos + 8 + payload_size]
-        if _itxt_keyword(payload) == ITXT_KEY:
-            return _itxt_text(payload)
-    raise EmbeddingError("No genblaze manifest found")
 
 
 class PngHandler(BaseMediaHandler):
@@ -174,8 +289,8 @@ class PngHandler(BaseMediaHandler):
         try:
             # read_media_bytes() already coerces — no need to double it here.
             data = read_media_bytes(source)
-            text = _extract_text(data)
-            return parse_manifest(json.loads(text))
+            manifest_json = _extract_text(data, source)
+            return parse_manifest(json.loads(manifest_json))
         except EmbeddingError:
             raise
         except Exception as exc:

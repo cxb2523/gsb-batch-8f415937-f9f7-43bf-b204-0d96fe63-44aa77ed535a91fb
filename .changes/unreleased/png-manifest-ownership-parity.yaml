@@ -1,0 +1,15 @@
+component: genblaze-core
+kind: Fixed
+body: |-
+  PNG manifest embedding now matches the JPEG XMP path's ownership and
+  extraction invariants. The iTXt record carries the same
+  ``<mf:manifest>`` envelope; re-embed replaces only chunks whose bytes are
+  exactly the record genblaze wrote, while third-party iTXt chunks — including
+  ones reusing the ``genblaze:manifest`` keyword or merging the manifest with
+  their own content — are preserved verbatim after IHDR. Extraction scans only
+  iTXt chunks, prefers the genblaze-owned record among multiple candidates and
+  otherwise takes the first tag-bearing chunk; missing, unterminated, non-UTF-8
+  and over-size manifests raise the same EmbeddingError families as JPEG.
+  New cross-format tests cover third-party metadata survival, byte-exact
+  strip restoration and forged markers in other chunks.
+time: '2026-12-05T00:00:00Z'
